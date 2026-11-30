@@ -1,7 +1,7 @@
 import dataService from '../utils/dataService';
 import transactionService from '../utils/transactionService';
 import { useState, useEffect, useMemo } from 'react';
-import { Users, DollarSign, Settings, FileText, ArrowLeft, Shield, Search, MoreVertical, Edit, Edit2, Trash, Lock, Unlock, Eye, EyeOff, Activity, Coins, TrendingUp, TrendingDown, ArrowUpRight, ArrowDownLeft, RefreshCw, Check, Copy, Headphones, MessageCircle, Send, Phone, Mail, Clock, AlertCircle, CheckCircle, XCircle, User, LogOut, KeyRound, Moon, Sun, Database, LogIn, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
+import { Users, DollarSign, Settings, FileText, ArrowLeft, Shield, Search, MoreVertical, Edit, Edit2, Trash, Lock, Unlock, Eye, EyeOff, Activity, Coins, TrendingUp, TrendingDown, ArrowUpRight, ArrowDownLeft, RefreshCw, Check, Copy, Headphones, MessageCircle, Send, Phone, Mail, Clock, AlertCircle, CheckCircle, XCircle, User, LogOut, KeyRound, Moon, Sun, Database, LogIn, ShieldCheck, SlidersHorizontal, X, ArrowUpDown, Download, Filter, ExternalLink } from 'lucide-react';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
@@ -119,13 +119,14 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
   const canAccessTab = (tabId: string): boolean => {
     if (isSuperAdmin) return true;
     if (tabId === 'adminUsers') return false; // Restricted admins never access adminUsers tab
+    if (tabId === 'transactions') return activeAdmin?.permissions?.includes('transactions' as any) || activeAdmin?.permissions?.includes('users' as any) || false;
     return activeAdmin?.permissions?.includes(tabId as AdminTabPermission) || false;
   };
 
   // If active tab is not allowed for restricted admin, switch to first allowed tab
   useEffect(() => {
     if (!canAccessTab(activeTab)) {
-      const tabOrder = ['users', 'assets', 'fees', 'support', 'messages', 'chat', 'audit', 'sync'];
+      const tabOrder = ['users', 'assets', 'transactions', 'fees', 'support', 'messages', 'chat', 'audit', 'sync'];
       const firstAllowed = tabOrder.find(t => canAccessTab(t));
       if (firstAllowed) {
         setActiveTab(firstAllowed);
@@ -458,6 +459,7 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
               if (!isNaN(ts) && ts > 1700000000000) createdAt = new Date(ts).toISOString();
             }
             const walletId = u.wallet_id || u.walletId || `wallet_${u.id?.replace(/^usr_/, '')}`;
+            const customMsg = u.user_restriction?.customMessage || u.metadata?.customMessage || u.customMessage || { enabled: false, message: '' };
             return {
               id: u.id,
               walletId,
@@ -474,6 +476,7 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
               is_admin: !!u.is_admin,
               twoFactorAuth: u.two_factor_auth || u.twoFactorAuth || {},
               user_restriction: u.user_restriction || {},
+              customMessage: customMsg,
               last_login: u.last_login || createdAt,
               created_at: createdAt
             };
@@ -505,6 +508,7 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
               if (!isNaN(ts) && ts > 1700000000000) createdAt = new Date(ts).toISOString();
             }
             const walletId = u.wallet_id || u.walletId || `wallet_${u.id?.replace(/^usr_/, '')}`;
+            const customMsg = u.user_restriction?.customMessage || u.metadata?.customMessage || u.customMessage || { enabled: false, message: '' };
             return {
               id: u.id,
               walletId,
@@ -521,6 +525,7 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
               is_admin: !!u.is_admin,
               twoFactorAuth: u.two_factor_auth || u.twoFactorAuth || {},
               user_restriction: u.user_restriction || {},
+              customMessage: customMsg,
               last_login: u.last_login || createdAt,
               created_at: createdAt
             };
@@ -733,11 +738,45 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
 
   const [userActivities, setUserActivities] = useState<{[key: string]: any[]}>(loadUserActivities());
 
-  // Load all activities from Supabase on mount and listen for real-time changes
+  // Platform-wide Transactions States
+  const [allPlatformTransactions, setAllPlatformTransactions] = useState<any[]>([]);
+  const [isLoadingAllTransactions, setIsLoadingAllTransactions] = useState(false);
+  const [txSearchQuery, setTxSearchQuery] = useState('');
+  const [txTypeFilter, setTxTypeFilter] = useState('ALL');
+  const [txStatusFilter, setTxStatusFilter] = useState('ALL');
+  const [txAssetFilter, setTxAssetFilter] = useState('ALL');
+  const [txDatePreset, setTxDatePreset] = useState<'all' | 'today' | '7d' | '30d'>('all');
+  const [txDateFilter, setTxDateFilter] = useState('');
+  const [txCurrentPage, setTxCurrentPage] = useState(1);
+  const txPerPage = 15;
+
+  const fetchAllPlatformTransactions = async () => {
+    setIsLoadingAllTransactions(true);
+    try {
+      const allTxns = await transactionService.fetchAllTransactions();
+      if (Array.isArray(allTxns)) {
+        setAllPlatformTransactions(allTxns);
+      }
+      const actMap = await transactionService.fetchUserActivitiesMap();
+      if (actMap) {
+        setUserActivities(prev => ({ ...prev, ...actMap }));
+      }
+    } catch (err) {
+      console.warn('Failed to load platform transactions:', err);
+    } finally {
+      setIsLoadingAllTransactions(false);
+    }
+  };
+
+  // Load all activities and platform transactions from Supabase on mount and listen for real-time changes
   useEffect(() => {
     let isSubscribed = true;
     const fetchActivities = async () => {
       try {
+        const allTxns = await transactionService.fetchAllTransactions();
+        if (isSubscribed && Array.isArray(allTxns)) {
+          setAllPlatformTransactions(allTxns);
+        }
         const actMap = await transactionService.fetchUserActivitiesMap();
         if (isSubscribed && actMap) {
           setUserActivities(prev => ({ ...prev, ...actMap }));
@@ -759,8 +798,22 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
     };
   }, []);
 
+  useEffect(() => {
+    if (activeTab === 'transactions') {
+      fetchAllPlatformTransactions();
+    }
+  }, [activeTab]);
+
   const getUserActivities = (userId: string) => {
-    const list = userActivities[userId] || [];
+    let list = userActivities[userId];
+    if (!list || list.length === 0) {
+      const u = users.find(usr => usr.id === userId || usr.walletId === userId || usr.email === userId);
+      if (u) {
+        if (u.walletId && userActivities[u.walletId]?.length) list = userActivities[u.walletId];
+        else if (u.email && userActivities[u.email]?.length) list = userActivities[u.email];
+      }
+    }
+    list = list || [];
     return list.filter((act: any) => {
       if (!act || typeof act !== 'object') return false;
       const t = (act.type || '').toLowerCase();
@@ -783,31 +836,35 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
   // Delete a specific transaction
   const handleDeleteTransaction = async (userId: string, transactionId: string) => {
     if (confirm('Are you sure you want to delete this transaction?')) {
-      await transactionService.deleteTransaction(transactionId, userId);
-      const userTransactions = getUserActivities(userId);
+      const targetUserId = userId || users.find(u => (userActivities[u.id] || []).some((t: any) => t.id === transactionId))?.id || 'system';
+      await transactionService.deleteTransaction(transactionId, targetUserId);
+      const userTransactions = getUserActivities(targetUserId);
       const updatedTransactions = userTransactions.filter(tx => tx.id !== transactionId);
-      updateUserActivities(userId, updatedTransactions);
+      updateUserActivities(targetUserId, updatedTransactions);
+      setAllPlatformTransactions(prev => prev.filter(tx => tx.id !== transactionId));
     }
   };
   
   // Update transaction status
   const handleUpdateTransactionStatus = async (userId: string, transactionId: string, newStatus: string) => {
-    const userTransactions = getUserActivities(userId);
-    const targetTx = userTransactions.find(tx => tx.id === transactionId);
+    const targetUserId = userId || users.find(u => (userActivities[u.id] || []).some((t: any) => t.id === transactionId))?.id || 'system';
+    const userTransactions = getUserActivities(targetUserId);
+    const targetTx = userTransactions.find(tx => tx.id === transactionId) || allPlatformTransactions.find(t => t.id === transactionId);
     const oldStatus = targetTx?.status;
 
-    await transactionService.updateTransactionStatus(transactionId, newStatus, userId);
+    await transactionService.updateTransactionStatus(transactionId, newStatus, targetUserId);
     const updatedTransactions = userTransactions.map(tx => 
       tx.id === transactionId ? { ...tx, status: newStatus } : tx
     );
-    updateUserActivities(userId, updatedTransactions);
+    updateUserActivities(targetUserId, updatedTransactions);
     setSelectedTransaction((prev: any) => (prev && prev.id === transactionId ? { ...prev, status: newStatus } : prev));
+    setAllPlatformTransactions(prev => prev.map(tx => tx.id === transactionId ? { ...tx, status: newStatus } : tx));
 
     // If a pending buy, deposit, or credit is approved/completed by admin, credit the user's balance
     if (targetTx && oldStatus !== 'completed' && newStatus === 'completed') {
       const txType = (targetTx.type || '').toLowerCase();
       if (txType === 'buy' || txType === 'deposit' || txType === 'admin_credit') {
-        const targetUser = users.find(u => u.id === userId);
+        const targetUser = users.find(u => u.id === targetUserId || u.walletId === targetUserId || u.email === targetUserId);
         if (targetUser) {
           const asset = targetTx.asset || targetTx.toAsset || 'USDT';
           const currentBal = parseFloat(targetUser.balances?.[asset] || '0');
@@ -817,13 +874,114 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
               ...(targetUser.balances || {}),
               [asset]: formatDecimal(currentBal + creditAmount)
             };
-            await dataService.updateUserAndWalletBalances(userId, targetUser.email, newBalances);
-            setUsers(prev => prev.map(u => u.id === userId ? { ...u, balances: newBalances } : u));
+            await dataService.updateUserAndWalletBalances(targetUser.id, targetUser.email, newBalances);
+            setUsers(prev => prev.map(u => u.id === targetUser.id ? { ...u, balances: newBalances } : u));
           }
         }
       }
     }
   };
+
+  // Filtered platform transactions
+  const filteredPlatformTransactions = useMemo(() => {
+    let list = allPlatformTransactions;
+
+    // Search query filter
+    if (txSearchQuery.trim()) {
+      const q = txSearchQuery.trim().toLowerCase();
+      list = list.filter((tx: any) => {
+        const id = (tx.id || '').toLowerCase();
+        const hash = (tx.hash || '').toLowerCase();
+        const uId = (tx.user_id || tx.userId || '').toLowerCase();
+        const from = (tx.from || tx.from_address || '').toLowerCase();
+        const to = (tx.to || tx.to_address || '').toLowerCase();
+        const asset = (tx.asset || '').toLowerCase();
+        const notes = (tx.notes || '').toLowerCase();
+        const matchingUser = users.find(u => u.id === tx.user_id || u.walletId === tx.user_id || u.email === tx.user_id);
+        const email = (matchingUser?.email || '').toLowerCase();
+
+        return id.includes(q) || hash.includes(q) || uId.includes(q) || from.includes(q) || to.includes(q) || asset.includes(q) || notes.includes(q) || email.includes(q);
+      });
+    }
+
+    // Type filter
+    if (txTypeFilter !== 'ALL') {
+      list = list.filter((tx: any) => {
+        const t = (tx.type || '').toLowerCase();
+        const target = txTypeFilter.toLowerCase();
+        if (target === 'deposit') return t === 'deposit' || t === 'receive' || t === 'credit' || t === 'admin_credit';
+        if (target === 'send') return t === 'send' || t === 'debit' || t === 'admin_debit' || t === 'withdrawal';
+        return t === target;
+      });
+    }
+
+    // Status filter
+    if (txStatusFilter !== 'ALL') {
+      list = list.filter((tx: any) => (tx.status || '').toLowerCase() === txStatusFilter.toLowerCase());
+    }
+
+    // Asset filter
+    if (txAssetFilter !== 'ALL') {
+      const fSym = txAssetFilter.toUpperCase();
+      list = list.filter((tx: any) => {
+        const aSym = (tx.asset || '').toUpperCase();
+        return aSym === fSym || (fSym === 'USDT' && aSym.startsWith('USDT'));
+      });
+    }
+
+    // Date filter
+    if (txDateFilter) {
+      list = list.filter((tx: any) => {
+        try {
+          return new Date(tx.timestamp || tx.created_at).toISOString().split('T')[0] === txDateFilter;
+        } catch {
+          return false;
+        }
+      });
+    } else if (txDatePreset !== 'all') {
+      const now = Date.now();
+      list = list.filter((tx: any) => {
+        const t = new Date(tx.timestamp || tx.created_at).getTime();
+        if (txDatePreset === 'today') {
+          const startOfToday = new Date();
+          startOfToday.setHours(0, 0, 0, 0);
+          return t >= startOfToday.getTime();
+        } else if (txDatePreset === '7d') {
+          return now - t <= 7 * 24 * 60 * 60 * 1000;
+        } else if (txDatePreset === '30d') {
+          return now - t <= 30 * 24 * 60 * 60 * 1000;
+        }
+        return true;
+      });
+    }
+
+    return list;
+  }, [allPlatformTransactions, txSearchQuery, txTypeFilter, txStatusFilter, txAssetFilter, txDateFilter, txDatePreset, users]);
+
+  const txStats = useMemo(() => {
+    let totalCount = allPlatformTransactions.length;
+    let completedCount = 0;
+    let pendingCount = 0;
+    let failedCount = 0;
+    let totalUsdVolume = 0;
+
+    for (const tx of allPlatformTransactions) {
+      const st = (tx.status || '').toLowerCase();
+      if (st === 'completed') completedCount++;
+      else if (st === 'pending' || st === 'processing') pendingCount++;
+      else if (st === 'failed') failedCount++;
+
+      const amt = parseFloat(tx.amount || '0');
+      if (!isNaN(amt) && amt > 0) {
+        const sym = tx.asset || 'USDT';
+        let pr = prices[sym as keyof typeof prices] || 0;
+        if (!pr && sym.startsWith('USDT')) pr = 1.0;
+        totalUsdVolume += amt * (pr || 1.0);
+      }
+    }
+
+    return { totalCount, completedCount, pendingCount, failedCount, totalUsdVolume };
+  }, [allPlatformTransactions, prices]);
 
   // Calculate total balance in USD safely (prevents $NaN)
   const calculateTotalBalance = (balances: any) => {
@@ -1037,18 +1195,28 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
     setShowUserDetails(true);
   };
 
-  const handleSaveCustomMessage = () => {
-    if (!selectedUser) return;
+  const [isSavingCustomMessage, setIsSavingCustomMessage] = useState(false);
+
+  const handleSaveCustomMessage = async () => {
+    if (!selectedUser || isSavingCustomMessage) return;
+    setIsSavingCustomMessage(true);
+
     const updatedCustomMessage = {
       enabled: customMessageEnabled,
       message: customMessageText.trim() || 'We are currently experiencing high transaction traffic, please try again later'
     };
 
+    const updatedUserRestriction = {
+      ...(selectedUser.user_restriction || {}),
+      customMessage: updatedCustomMessage
+    };
+
     const updatedUsers = users.map(u => {
-      if (u.id === selectedUser.id) {
+      if (u.id === selectedUser.id || (selectedUser.email && u.email?.toLowerCase() === selectedUser.email?.toLowerCase())) {
         return {
           ...u,
-          customMessage: updatedCustomMessage
+          customMessage: updatedCustomMessage,
+          user_restriction: updatedUserRestriction
         };
       }
       return u;
@@ -1058,18 +1226,48 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
     dataService.setItem('pluto_admin_users', JSON.stringify(updatedUsers));
     setSelectedUser({
       ...selectedUser,
-      customMessage: updatedCustomMessage
+      customMessage: updatedCustomMessage,
+      user_restriction: updatedUserRestriction
     });
 
-    // Also sync to active user wallet if matching
+    // 1. Direct persistent update to Supabase users table!
+    if (isSupabaseConfigured()) {
+      try {
+        await supabase
+          .from('users')
+          .update({
+            user_restriction: updatedUserRestriction,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', selectedUser.id);
+        console.log(`✓ [AdminDashboard] Persisted customMessage to Supabase users table for ${selectedUser.email}`);
+      } catch (err) {
+        console.error('Error saving custom message to Supabase:', err);
+      }
+    }
+
+    // 2. Also update wallets in Supabase if present
+    if (isSupabaseConfigured()) {
+      try {
+        await supabase
+          .from('wallets')
+          .update({
+            updated_at: new Date().toISOString()
+          })
+          .or(`user_id.eq.${selectedUser.id},email.ilike.${selectedUser.email}`);
+      } catch {}
+    }
+
+    // 3. Also sync to active user wallet if matching
     const userWallet = dataService.getItem('pluto_wallet');
     if (userWallet) {
       try {
         const parsedWallet = JSON.parse(userWallet);
-        if (parsedWallet.id === selectedUser.id) {
+        if (parsedWallet.id === selectedUser.id || parsedWallet.userId === selectedUser.id || (selectedUser.email && parsedWallet.email?.toLowerCase() === selectedUser.email?.toLowerCase())) {
           const updatedWallet = {
             ...parsedWallet,
-            customMessage: updatedCustomMessage
+            customMessage: updatedCustomMessage,
+            user_restriction: updatedUserRestriction
           };
           dataService.setItem('pluto_wallet', JSON.stringify(updatedWallet));
           window.dispatchEvent(new CustomEvent('walletDataUpdated', {
@@ -1081,7 +1279,8 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
       }
     }
 
-    alert('Custom message updated successfully!');
+    setIsSavingCustomMessage(false);
+    alert('Custom message saved to database successfully!');
   };
 
   const handleEditBalance = (user: any) => {
@@ -1159,29 +1358,47 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
     }, 2000);
   };
 
+  const [isLoadingUserActivities, setIsLoadingUserActivities] = useState(false);
+
   const handleViewActivities = async (user: any) => {
     setSelectedUser(user);
     setActivityAssetFilter('ALL');
     setActivityDateFilter('');
     setActivityDatePreset('all');
     setShowUserActivities(true);
+    setIsLoadingUserActivities(true);
     try {
       const userTxns = await transactionService.fetchUserTransactions(user.id);
       if (Array.isArray(userTxns)) {
-        setUserActivities(prev => ({ ...prev, [user.id]: userTxns }));
+        setUserActivities(prev => ({
+          ...prev,
+          [user.id]: userTxns,
+          ...(user.walletId ? { [user.walletId]: userTxns } : {}),
+          ...(user.email ? { [user.email]: userTxns } : {})
+        }));
       }
     } catch (err) {
       console.warn('Failed to fetch user activities:', err);
+    } finally {
+      setIsLoadingUserActivities(false);
     }
   };
 
-  const handleBlockUser = (userId: string) => {
+  const handleBlockUser = async (userId: string) => {
     const updatedUsers = users.map(u => u.id === userId ? { ...u, blocked: !u.blocked } : u);
     setUsers(updatedUsers);
     // Persist to localStorage and cloud KV
     dataService.setItem('pluto_admin_users', JSON.stringify(updatedUsers));
     const targetUser = updatedUsers.find(u => u.id === userId);
     if (targetUser) {
+      if (isSupabaseConfigured()) {
+        try {
+          await supabase.from('users').update({ blocked: targetUser.blocked, updated_at: new Date().toISOString() }).eq('id', userId);
+          await supabase.from('wallets').update({ blocked: targetUser.blocked, updated_at: new Date().toISOString() }).or(`user_id.eq.${userId},email.ilike.${targetUser.email}`);
+        } catch (e) {
+          console.warn('[AdminDashboard] Error updating user block status in Supabase:', e);
+        }
+      }
       dataService.syncUserToSupabase(targetUser);
     }
   };
@@ -1209,7 +1426,7 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
     setShowReviewKyc(true);
   };
 
-  const handleUpdateKycStatus = (
+  const handleUpdateKycStatus = async (
     userId: string, 
     newStatus: 'verified' | 'pending' | 'rejected', 
     kycUpdate: any
@@ -1233,6 +1450,17 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
 
     const targetUser = updatedUsers.find(u => u.id === userId);
     if (targetUser) {
+      if (isSupabaseConfigured()) {
+        try {
+          await supabase.from('users').update({
+            kyc_status: newStatus,
+            kyc_data: targetUser.kyc_data,
+            updated_at: new Date().toISOString()
+          }).eq('id', userId);
+        } catch (e) {
+          console.warn('[AdminDashboard] Error updating KYC in Supabase:', e);
+        }
+      }
       dataService.syncUserToSupabase(targetUser);
     }
 
@@ -2258,15 +2486,17 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
   };
 
   const handleUpdateTransaction = async (userId: string, updatedTransaction: any) => {
-    await transactionService.saveTransaction(updatedTransaction, userId);
+    const targetUserId = userId || updatedTransaction.user_id || updatedTransaction.userId || 'system';
+    await transactionService.saveTransaction(updatedTransaction, targetUserId);
     const updatedActivities = {
       ...userActivities,
-      [userId]: (userActivities[userId] || []).map(txn =>
+      [targetUserId]: (userActivities[targetUserId] || []).map(txn =>
         txn.id === updatedTransaction.id ? updatedTransaction : txn
       )
     };
     setUserActivities(updatedActivities);
     dataService.setItem('pluto_user_activities', JSON.stringify(updatedActivities));
+    setAllPlatformTransactions(prev => prev.map(txn => txn.id === updatedTransaction.id ? { ...txn, ...updatedTransaction } : txn));
     
     setSelectedTransaction(updatedTransaction);
     setEditingTransaction(false);
@@ -2453,6 +2683,7 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
               <SelectContent>
                 {canAccessTab('users') && <SelectItem value="users">User Management</SelectItem>}
                 {canAccessTab('assets') && <SelectItem value="assets">Assets Overview</SelectItem>}
+                {canAccessTab('transactions') && <SelectItem value="transactions">Transactions</SelectItem>}
                 {canAccessTab('fees') && <SelectItem value="fees">Fee Settings</SelectItem>}
                 {canAccessTab('support') && (
                   <SelectItem value="support">
@@ -2486,6 +2717,14 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
           <TabsList className="mb-6 hidden md:flex">
             {canAccessTab('users') && <TabsTrigger value="users">User Management</TabsTrigger>}
             {canAccessTab('assets') && <TabsTrigger value="assets">Assets Overview</TabsTrigger>}
+            {canAccessTab('transactions') && (
+              <TabsTrigger value="transactions">
+                <div className="flex items-center gap-2">
+                  <ArrowUpDown className="w-4 h-4" />
+                  Transactions
+                </div>
+              </TabsTrigger>
+            )}
             {canAccessTab('fees') && <TabsTrigger value="fees">Fee Settings</TabsTrigger>}
             {canAccessTab('support') && (
               <TabsTrigger value="support">
@@ -2877,6 +3116,540 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
                     );
                   })}
                 </div>
+              </div>
+            </div>
+          </TabsContent>
+
+          {/* Transactions Tab */}
+          <TabsContent value="transactions">
+            <div className="space-y-6">
+              {/* Header and Stats */}
+              <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-6 border-b border-gray-100 dark:border-gray-700">
+                  <div>
+                    <div className="flex items-center gap-3">
+                      <h2 className="text-xl font-bold text-gray-900 dark:text-white">Transactions Management</h2>
+                      <Badge variant="outline" className="bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800 text-xs font-semibold">
+                        Live Ledger
+                      </Badge>
+                    </div>
+                    <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+                      Comprehensive transaction monitoring, audit trail, status moderation, and ledger management across all user wallets.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={fetchAllPlatformTransactions}
+                      disabled={isLoadingAllTransactions}
+                      className="flex items-center gap-2"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${isLoadingAllTransactions ? 'animate-spin' : ''}`} />
+                      <span>{isLoadingAllTransactions ? 'Syncing...' : 'Refresh'}</span>
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Metric Summary Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-xs font-medium text-gray-500 dark:text-gray-400">Total Volume</p>
+                        <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1">
+                          ${txStats.totalUsdVolume.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </p>
+                      </div>
+                      <div className="w-10 h-10 rounded-lg bg-green-100 dark:bg-green-900/30 flex items-center justify-center text-green-600 dark:text-green-400">
+                        <DollarSign className="w-5 h-5" />
+                      </div>
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">Aggregated across all assets</p>
+                  </div>
+
+                  <div className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-xs font-medium text-gray-500 dark:text-gray-400">Total Transactions</p>
+                        <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1">
+                          {txStats.totalCount}
+                        </p>
+                      </div>
+                      <div className="w-10 h-10 rounded-lg bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center text-blue-600 dark:text-blue-400">
+                        <ArrowUpDown className="w-5 h-5" />
+                      </div>
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">All ledger transactions</p>
+                  </div>
+
+                  <div className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-xs font-medium text-gray-500 dark:text-gray-400">Completed</p>
+                        <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">
+                          {txStats.completedCount}
+                        </p>
+                      </div>
+                      <div className="w-10 h-10 rounded-lg bg-emerald-100 dark:bg-emerald-900/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+                        <CheckCircle className="w-5 h-5" />
+                      </div>
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
+                      {txStats.totalCount > 0 ? ((txStats.completedCount / txStats.totalCount) * 100).toFixed(1) : 0}% success rate
+                    </p>
+                  </div>
+
+                  <div className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-xs font-medium text-gray-500 dark:text-gray-400">Pending / Processing</p>
+                        <p className="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1">
+                          {txStats.pendingCount}
+                        </p>
+                      </div>
+                      <div className="w-10 h-10 rounded-lg bg-amber-100 dark:bg-amber-900/30 flex items-center justify-center text-amber-600 dark:text-amber-400">
+                        <Clock className="w-5 h-5" />
+                      </div>
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
+                      {txStats.failedCount} failed transactions
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Filter and Search Bar */}
+              <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-4 space-y-4">
+                <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+                  {/* Search Input */}
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                    <Input
+                      type="text"
+                      placeholder="Search by Tx ID, Hash, User Email, Address..."
+                      value={txSearchQuery}
+                      onChange={(e) => {
+                        setTxSearchQuery(e.target.value);
+                        setTxCurrentPage(1);
+                      }}
+                      className="pl-9 h-10 bg-gray-50 dark:bg-gray-700 text-sm"
+                    />
+                  </div>
+
+                  {/* Filters Grid */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Type Filter */}
+                    <div className="w-36">
+                      <Select
+                        value={txTypeFilter}
+                        onValueChange={(val) => {
+                          setTxTypeFilter(val);
+                          setTxCurrentPage(1);
+                        }}
+                      >
+                        <SelectTrigger className="h-10 text-xs bg-gray-50 dark:bg-gray-700">
+                          <SelectValue placeholder="All Types" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="ALL">All Types</SelectItem>
+                          <SelectItem value="deposit">Deposits</SelectItem>
+                          <SelectItem value="send">Sends / Withdraw</SelectItem>
+                          <SelectItem value="swap">Swaps</SelectItem>
+                          <SelectItem value="buy">Buys</SelectItem>
+                          <SelectItem value="gas_fee">Gas Fees</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {/* Status Filter */}
+                    <div className="w-36">
+                      <Select
+                        value={txStatusFilter}
+                        onValueChange={(val) => {
+                          setTxStatusFilter(val);
+                          setTxCurrentPage(1);
+                        }}
+                      >
+                        <SelectTrigger className="h-10 text-xs bg-gray-50 dark:bg-gray-700">
+                          <SelectValue placeholder="All Statuses" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="ALL">All Statuses</SelectItem>
+                          <SelectItem value="completed">Completed</SelectItem>
+                          <SelectItem value="pending">Pending</SelectItem>
+                          <SelectItem value="processing">Processing</SelectItem>
+                          <SelectItem value="failed">Failed</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {/* Asset Filter */}
+                    <div className="w-32">
+                      <Select
+                        value={txAssetFilter}
+                        onValueChange={(val) => {
+                          setTxAssetFilter(val);
+                          setTxCurrentPage(1);
+                        }}
+                      >
+                        <SelectTrigger className="h-10 text-xs bg-gray-50 dark:bg-gray-700">
+                          <SelectValue placeholder="All Assets" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="ALL">All Assets</SelectItem>
+                          <SelectItem value="USDT">USDT</SelectItem>
+                          <SelectItem value="BTC">BTC</SelectItem>
+                          <SelectItem value="ETH">ETH</SelectItem>
+                          <SelectItem value="SOL">SOL</SelectItem>
+                          <SelectItem value="USDC">USDC</SelectItem>
+                          <SelectItem value="BNB">BNB</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {/* Date Picker */}
+                    <input
+                      type="date"
+                      value={txDateFilter}
+                      onChange={(e) => {
+                        setTxDateFilter(e.target.value);
+                        setTxDatePreset('all');
+                        setTxCurrentPage(1);
+                      }}
+                      className="h-10 px-3 text-xs bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg text-gray-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                {/* Preset Pills and Summary Count */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100 dark:border-gray-700 text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-gray-500 dark:text-gray-400 font-medium mr-1">Time:</span>
+                    {(['all', 'today', '7d', '30d'] as const).map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setTxDatePreset(preset);
+                          setTxDateFilter('');
+                          setTxCurrentPage(1);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
+                          txDatePreset === preset && !txDateFilter
+                            ? 'bg-purple-600 text-white'
+                            : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
+                        }`}
+                      >
+                        {preset === 'all' ? 'All Time' : preset === 'today' ? 'Today' : preset === '7d' ? 'Last 7D' : 'Last 30D'}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <span className="text-gray-500 dark:text-gray-400">
+                      Showing <strong className="text-gray-900 dark:text-white">{filteredPlatformTransactions.length}</strong> of {allPlatformTransactions.length} transactions
+                    </span>
+                    {(txSearchQuery || txTypeFilter !== 'ALL' || txStatusFilter !== 'ALL' || txAssetFilter !== 'ALL' || txDateFilter || txDatePreset !== 'all') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTxSearchQuery('');
+                          setTxTypeFilter('ALL');
+                          setTxStatusFilter('ALL');
+                          setTxAssetFilter('ALL');
+                          setTxDateFilter('');
+                          setTxDatePreset('all');
+                          setTxCurrentPage(1);
+                        }}
+                        className="text-purple-600 dark:text-purple-400 hover:underline font-semibold"
+                      >
+                        Reset Filters
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Transactions Table */}
+              <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm overflow-hidden">
+                {filteredPlatformTransactions.length === 0 ? (
+                  <div className="text-center py-16 px-4">
+                    <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-gray-100 dark:bg-gray-700 flex items-center justify-center text-gray-400">
+                      <ArrowUpDown className="w-7 h-7" />
+                    </div>
+                    <h3 className="text-base font-semibold text-gray-900 dark:text-white mb-1">No Transactions Found</h3>
+                    <p className="text-sm text-gray-500 dark:text-gray-400 max-w-sm mx-auto mb-4">
+                      {allPlatformTransactions.length === 0
+                        ? 'No transactions are currently recorded in the platform database.'
+                        : 'No transactions match the selected search and filter criteria.'}
+                    </p>
+                    {allPlatformTransactions.length > 0 && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setTxSearchQuery('');
+                          setTxTypeFilter('ALL');
+                          setTxStatusFilter('ALL');
+                          setTxAssetFilter('ALL');
+                          setTxDateFilter('');
+                          setTxDatePreset('all');
+                        }}
+                      >
+                        Clear Filters
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="overflow-x-auto">
+                      <Table>
+                        <TableHeader>
+                          <TableRow className="border-b border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-700/50">
+                            <TableHead className="font-semibold text-xs">Transaction ID & Hash</TableHead>
+                            <TableHead className="font-semibold text-xs">Date & Time</TableHead>
+                            <TableHead className="font-semibold text-xs">User</TableHead>
+                            <TableHead className="font-semibold text-xs">Type</TableHead>
+                            <TableHead className="font-semibold text-xs">Asset & Amount</TableHead>
+                            <TableHead className="font-semibold text-xs">To / Destination</TableHead>
+                            <TableHead className="font-semibold text-xs">Status</TableHead>
+                            <TableHead className="font-semibold text-xs text-right">Actions</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {filteredPlatformTransactions
+                            .slice((txCurrentPage - 1) * txPerPage, txCurrentPage * txPerPage)
+                            .map((tx: any) => {
+                              const tType = (tx.type || '').toLowerCase();
+                              const isDeposit = tType === 'deposit' || tType === 'receive' || tType === 'credit' || tType === 'admin_credit';
+                              const isSend = tType === 'send' || tType === 'withdrawal' || tType === 'debit' || tType === 'admin_debit';
+                              const isSwap = tType === 'swap';
+                              const isBuy = tType === 'buy';
+
+                              // Find user details
+                              const targetUser = users.find(u => u.id === tx.user_id || u.walletId === tx.user_id || u.email === tx.user_id);
+                              const userDisplay = targetUser?.email || tx.user_id || 'Unknown';
+                              const toAddr = tx.to || tx.to_address || tx.destination || '-';
+
+                              return (
+                                <TableRow key={tx.id} className="hover:bg-gray-50/70 dark:hover:bg-gray-700/40 transition-colors">
+                                  {/* ID & Hash */}
+                                  <TableCell className="font-mono text-xs">
+                                    <div className="space-y-0.5">
+                                      <p className="font-semibold text-gray-900 dark:text-white truncate max-w-[140px]">{tx.id}</p>
+                                      {tx.hash && (
+                                        <div className="flex items-center gap-1 text-[11px] text-gray-500 dark:text-gray-400">
+                                          <span>{tx.hash.slice(0, 8)}...{tx.hash.slice(-6)}</span>
+                                          <button
+                                            type="button"
+                                            onClick={() => copyToClipboard(tx.hash)}
+                                            className="hover:text-purple-600 transition-colors"
+                                            title="Copy Hash"
+                                          >
+                                            <Copy className="w-3 h-3" />
+                                          </button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  </TableCell>
+
+                                  {/* Date */}
+                                  <TableCell className="text-xs text-gray-600 dark:text-gray-300 whitespace-nowrap">
+                                    <p>{new Date(tx.timestamp || tx.created_at).toLocaleDateString()}</p>
+                                    <p className="text-[11px] text-gray-400">{new Date(tx.timestamp || tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+                                  </TableCell>
+
+                                  {/* User */}
+                                  <TableCell className="text-xs">
+                                    <div className="max-w-[150px]">
+                                      <p className="font-medium text-gray-900 dark:text-white truncate" title={userDisplay}>
+                                        {userDisplay}
+                                      </p>
+                                      {targetUser && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleViewActivities(targetUser)}
+                                          className="text-[11px] text-purple-600 dark:text-purple-400 hover:underline"
+                                        >
+                                          View User History
+                                        </button>
+                                      )}
+                                    </div>
+                                  </TableCell>
+
+                                  {/* Type */}
+                                  <TableCell className="text-xs">
+                                    <div className="flex items-center gap-1.5">
+                                      {isDeposit && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                                          <ArrowDownLeft className="w-3 h-3" />
+                                          Deposit
+                                        </span>
+                                      )}
+                                      {isSend && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300">
+                                          <ArrowUpRight className="w-3 h-3" />
+                                          Send
+                                        </span>
+                                      )}
+                                      {isSwap && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300">
+                                          <RefreshCw className="w-3 h-3" />
+                                          Swap
+                                        </span>
+                                      )}
+                                      {isBuy && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300">
+                                          <DollarSign className="w-3 h-3" />
+                                          Buy
+                                        </span>
+                                      )}
+                                      {!isDeposit && !isSend && !isSwap && !isBuy && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 capitalize">
+                                          {tType}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </TableCell>
+
+                                  {/* Asset & Amount */}
+                                  <TableCell className="text-xs font-medium whitespace-nowrap">
+                                    <p className={isDeposit ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-gray-900 dark:text-white'}>
+                                      {isDeposit ? '+' : isSend ? '-' : ''}{tx.amount} {tx.asset}
+                                    </p>
+                                    {isSwap && tx.toAmount && (
+                                      <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                                        → {tx.toAmount} {tx.toAsset}
+                                      </p>
+                                    )}
+                                  </TableCell>
+
+                                  {/* Destination */}
+                                  <TableCell className="text-xs font-mono text-gray-500 dark:text-gray-400">
+                                    <div className="flex items-center gap-1 max-w-[120px] truncate" title={toAddr}>
+                                      <span className="truncate">{toAddr}</span>
+                                      {toAddr !== '-' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => copyToClipboard(toAddr)}
+                                          className="hover:text-purple-600 transition-colors shrink-0"
+                                          title="Copy Address"
+                                        >
+                                          <Copy className="w-3 h-3" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  </TableCell>
+
+                                  {/* Status */}
+                                  <TableCell className="text-xs">
+                                    <Badge
+                                      variant="secondary"
+                                      className={
+                                        tx.status === 'completed'
+                                          ? 'bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300 border-none'
+                                          : tx.status === 'pending'
+                                          ? 'bg-yellow-100 dark:bg-yellow-900/40 text-yellow-700 dark:text-yellow-300 border-none'
+                                          : tx.status === 'processing'
+                                          ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 border-none'
+                                          : 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 border-none'
+                                      }
+                                    >
+                                      {tx.status || 'completed'}
+                                    </Badge>
+                                  </TableCell>
+
+                                  {/* Actions */}
+                                  <TableCell className="text-right text-xs">
+                                    <div className="flex items-center justify-end gap-1">
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => handleViewTransaction(tx)}
+                                        className="h-8 px-2 text-xs"
+                                        title="View Receipt"
+                                      >
+                                        <Eye className="w-3.5 h-3.5" />
+                                      </Button>
+
+                                      <DropdownMenu>
+                                        <DropdownMenuTrigger asChild>
+                                          <Button size="sm" variant="ghost" className="h-8 px-2 text-xs">
+                                            <MoreVertical className="w-3.5 h-3.5" />
+                                          </Button>
+                                        </DropdownMenuTrigger>
+                                        <DropdownMenuContent align="end">
+                                          <DropdownMenuItem onClick={() => handleViewTransaction(tx)}>
+                                            <Eye className="w-3.5 h-3.5 mr-2" />
+                                            View Details
+                                          </DropdownMenuItem>
+                                          <DropdownMenuSeparator />
+                                          <DropdownMenuItem onClick={() => handleUpdateTransactionStatus(tx.user_id || tx.userId, tx.id, 'completed')}>
+                                            <CheckCircle className="w-3.5 h-3.5 mr-2 text-green-600" />
+                                            Set Completed
+                                          </DropdownMenuItem>
+                                          <DropdownMenuItem onClick={() => handleUpdateTransactionStatus(tx.user_id || tx.userId, tx.id, 'pending')}>
+                                            <Clock className="w-3.5 h-3.5 mr-2 text-yellow-600" />
+                                            Set Pending
+                                          </DropdownMenuItem>
+                                          <DropdownMenuItem onClick={() => handleUpdateTransactionStatus(tx.user_id || tx.userId, tx.id, 'processing')}>
+                                            <RefreshCw className="w-3.5 h-3.5 mr-2 text-blue-600" />
+                                            Set Processing
+                                          </DropdownMenuItem>
+                                          <DropdownMenuItem onClick={() => handleUpdateTransactionStatus(tx.user_id || tx.userId, tx.id, 'failed')}>
+                                            <XCircle className="w-3.5 h-3.5 mr-2 text-red-600" />
+                                            Set Failed
+                                          </DropdownMenuItem>
+                                          <DropdownMenuSeparator />
+                                          <DropdownMenuItem
+                                            onClick={() => handleDeleteTransaction(tx.user_id || tx.userId, tx.id)}
+                                            className="text-red-600 dark:text-red-400"
+                                          >
+                                            <Trash className="w-3.5 h-3.5 mr-2" />
+                                            Delete Transaction
+                                          </DropdownMenuItem>
+                                        </DropdownMenuContent>
+                                      </DropdownMenu>
+                                    </div>
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })}
+                        </TableBody>
+                      </Table>
+                    </div>
+
+                    {/* Pagination */}
+                    {filteredPlatformTransactions.length > txPerPage && (
+                      <div className="flex items-center justify-between px-6 py-4 border-t border-gray-100 dark:border-gray-700 text-xs">
+                        <span className="text-gray-500 dark:text-gray-400">
+                          Page {txCurrentPage} of {Math.ceil(filteredPlatformTransactions.length / txPerPage)}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={txCurrentPage <= 1}
+                            onClick={() => setTxCurrentPage(prev => Math.max(1, prev - 1))}
+                            className="h-8 px-3 text-xs"
+                          >
+                            Previous
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={txCurrentPage >= Math.ceil(filteredPlatformTransactions.length / txPerPage)}
+                            onClick={() => setTxCurrentPage(prev => prev + 1)}
+                            className="h-8 px-3 text-xs"
+                          >
+                            Next
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             </div>
           </TabsContent>
@@ -4242,9 +5015,21 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
                   <h2 className="text-2xl font-bold text-gray-900 dark:text-white">User Transactions</h2>
                   <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">{selectedUser.email}</p>
                 </div>
-                <button onClick={() => setShowUserActivities(false)} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-xl text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors">
-                  <span className="text-2xl leading-none">&times;</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={isLoadingUserActivities}
+                    onClick={() => handleViewActivities(selectedUser)}
+                    className="flex items-center gap-1.5 text-xs h-8"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isLoadingUserActivities ? 'animate-spin' : ''}`} />
+                    <span>{isLoadingUserActivities ? 'Refreshing...' : 'Refresh'}</span>
+                  </Button>
+                  <button onClick={() => setShowUserActivities(false)} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-xl text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors">
+                    <span className="text-2xl leading-none">&times;</span>
+                  </button>
+                </div>
               </div>
 
               {/* Filter Controls Toolbar */}
@@ -4331,7 +5116,14 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
 
               {/* Transactions List */}
               <div className="mt-4 space-y-3 max-h-[55vh] overflow-y-auto pr-1">
-                {filteredModalActivities.length === 0 ? (
+                {isLoadingUserActivities ? (
+                  <div className="text-center py-12 bg-gray-50 dark:bg-gray-700/30 rounded-xl border border-dashed border-gray-200 dark:border-gray-700">
+                    <RefreshCw className="w-8 h-8 mx-auto mb-2 text-purple-600 animate-spin" />
+                    <p className="text-sm text-gray-500 dark:text-gray-400 font-medium">
+                      Loading user transactions from database...
+                    </p>
+                  </div>
+                ) : filteredModalActivities.length === 0 ? (
                   <div className="text-center py-12 bg-gray-50 dark:bg-gray-700/30 rounded-xl border border-dashed border-gray-200 dark:border-gray-700">
                     <p className="text-gray-500 dark:text-gray-400 font-medium">
                       {isFiltered ? 'No transactions match the selected filter criteria' : 'No transactions found for this user'}
@@ -5481,7 +6273,8 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
                     size="lg" 
                     className="flex-1 bg-gradient-to-r from-purple-600 to-blue-600 text-white"
                     onClick={() => {
-                      handleUpdateTransaction(selectedUser.id, selectedTransaction);
+                      const txUserId = selectedTransaction.user_id || selectedTransaction.userId || selectedUser?.id || 'system';
+                      handleUpdateTransaction(txUserId, selectedTransaction);
                     }}
                   >
                     <Check className="w-4 h-4 mr-2" />
@@ -5690,16 +6483,28 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent>
-                        <DropdownMenuItem onClick={() => handleUpdateTransactionStatus(selectedUser.id, selectedTransaction.id, 'pending')}>
+                        <DropdownMenuItem onClick={() => {
+                          const txUserId = selectedTransaction.user_id || selectedTransaction.userId || selectedUser?.id || 'system';
+                          handleUpdateTransactionStatus(txUserId, selectedTransaction.id, 'pending');
+                        }}>
                           Set as Pending
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => handleUpdateTransactionStatus(selectedUser.id, selectedTransaction.id, 'processing')}>
+                        <DropdownMenuItem onClick={() => {
+                          const txUserId = selectedTransaction.user_id || selectedTransaction.userId || selectedUser?.id || 'system';
+                          handleUpdateTransactionStatus(txUserId, selectedTransaction.id, 'processing');
+                        }}>
                           Set as Processing
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => handleUpdateTransactionStatus(selectedUser.id, selectedTransaction.id, 'completed')}>
+                        <DropdownMenuItem onClick={() => {
+                          const txUserId = selectedTransaction.user_id || selectedTransaction.userId || selectedUser?.id || 'system';
+                          handleUpdateTransactionStatus(txUserId, selectedTransaction.id, 'completed');
+                        }}>
                           Set as Completed
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => handleUpdateTransactionStatus(selectedUser.id, selectedTransaction.id, 'failed')}>
+                        <DropdownMenuItem onClick={() => {
+                          const txUserId = selectedTransaction.user_id || selectedTransaction.userId || selectedUser?.id || 'system';
+                          handleUpdateTransactionStatus(txUserId, selectedTransaction.id, 'failed');
+                        }}>
                           Set as Failed
                         </DropdownMenuItem>
                       </DropdownMenuContent>
@@ -5710,7 +6515,8 @@ export default function AdminDashboard({ onBack, darkMode = false, onToggleDarkM
                       className="text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20"
                       onClick={() => {
                         if (confirm('Are you sure you want to delete this transaction? This action cannot be undone.')) {
-                          handleDeleteTransaction(selectedUser.id, selectedTransaction.id);
+                          const txUserId = selectedTransaction.user_id || selectedTransaction.userId || selectedUser?.id || 'system';
+                          handleDeleteTransaction(txUserId, selectedTransaction.id);
                           setShowTransactionReceipt(false);
                         }
                       }}

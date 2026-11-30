@@ -270,6 +270,7 @@ function setupRealtimeSubscription() {
                                 is_admin: !!updatedUser.is_admin,
                                 twoFactorAuth: updatedUser.two_factor_auth || {},
                                 user_restriction: updatedUser.user_restriction || {},
+                                customMessage: updatedUser.user_restriction?.customMessage || updatedUser.metadata?.customMessage || updatedUser.customMessage || { enabled: false, message: '' },
                                 last_login: updatedUser.last_login || updatedUser.created_at,
                                 created_at: updatedUser.created_at
                             };
@@ -738,7 +739,14 @@ export const dataService = {
                 blocked: !!user.blocked,
                 is_admin: !!user.is_admin,
                 two_factor_auth: user.twoFactorAuth || user.two_factor_auth || {},
-                user_restriction: user.user_restriction || {},
+                user_restriction: {
+                    ...(user.user_restriction || {}),
+                    ...(user.customMessage ? { customMessage: user.customMessage } : {})
+                },
+                metadata: {
+                    ...(user.metadata || {}),
+                    ...(user.customMessage ? { customMessage: user.customMessage } : {})
+                },
                 last_login: user.last_login || new Date().toISOString(),
                 created_at: user.created_at || new Date().toISOString(),
                 updated_at: new Date().toISOString()
@@ -1005,6 +1013,7 @@ export const dataService = {
                         is_admin: !!u.is_admin,
                         twoFactorAuth: u.two_factor_auth || u.twoFactorAuth || {},
                         user_restriction: u.user_restriction || {},
+                        customMessage: u.user_restriction?.customMessage || u.metadata?.customMessage || u.customMessage || { enabled: false, message: '' },
                         last_login: u.last_login || createdAt,
                         created_at: createdAt
                     };

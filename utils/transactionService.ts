@@ -151,14 +151,43 @@ export const transactionService = {
 
     let transactions: Transaction[] = [];
 
-    // 1. Fetch directly from Supabase 'transactions' table
+    // 1. Identify alternate IDs (like walletId or email) for comprehensive matching
+    const idSet = new Set<string>([userId]);
+    let userEmail = '';
+    const cachedUsersStr = dataService.getItem('pluto_admin_users');
+    if (cachedUsersStr) {
+      try {
+        const uList = JSON.parse(cachedUsersStr);
+        const match = uList.find((u: any) => u.id === userId || u.walletId === userId || u.wallet_id === userId || u.email === userId);
+        if (match) {
+          if (match.id) idSet.add(match.id);
+          if (match.walletId) idSet.add(match.walletId);
+          if (match.wallet_id) idSet.add(match.wallet_id);
+          if (match.email) {
+            userEmail = match.email.trim().toLowerCase();
+            idSet.add(match.email.trim());
+          }
+        }
+      } catch {}
+    }
+
+    // 2. Fetch directly from Supabase 'transactions' table
     if (isSupabaseConfigured()) {
       try {
-        const { data, error } = await supabase
-          .from('transactions')
-          .select('*')
-          .eq('user_id', userId)
-          .order('timestamp', { ascending: false });
+        const idList = Array.from(idSet).filter(Boolean);
+        let query = supabase.from('transactions').select('*');
+        if (idList.length === 1 && !userEmail) {
+          query = query.eq('user_id', idList[0]);
+        } else {
+          const orFilter = [`user_id.in.(${idList.join(',')})`];
+          if (userEmail) {
+            orFilter.push(`to_address.ilike.%${userEmail}%`);
+            orFilter.push(`from_address.ilike.%${userEmail}%`);
+          }
+          query = query.or(orFilter.join(','));
+        }
+
+        const { data, error } = await query.order('timestamp', { ascending: false });
 
         if (!error && Array.isArray(data)) {
           transactions = data.map(normalizeTransaction).filter(isAssetTransaction);
@@ -380,6 +409,17 @@ export const transactionService = {
     if (isSupabaseConfigured()) {
       try {
         await supabase.from('transactions').update({ status }).eq('id', txnId);
+
+        // Also update wallets.transactions JSON in Supabase
+        const { data: wRecords } = await supabase.from('wallets').select('id, transactions');
+        if (Array.isArray(wRecords)) {
+          for (const w of wRecords) {
+            if (Array.isArray(w.transactions) && w.transactions.some((t: any) => t.id === txnId)) {
+              const updated = w.transactions.map((t: any) => t.id === txnId ? { ...t, status } : t);
+              await supabase.from('wallets').update({ transactions: updated }).eq('id', w.id);
+            }
+          }
+        }
       } catch (err) {
         console.warn('[TransactionService] Failed to update status in Supabase:', err);
       }
@@ -451,6 +491,17 @@ export const transactionService = {
     if (isSupabaseConfigured()) {
       try {
         await supabase.from('transactions').delete().eq('id', txnId);
+
+        // Also remove from wallets.transactions JSON in Supabase
+        const { data: wRecords } = await supabase.from('wallets').select('id, transactions');
+        if (Array.isArray(wRecords)) {
+          for (const w of wRecords) {
+            if (Array.isArray(w.transactions) && w.transactions.some((t: any) => t.id === txnId)) {
+              const updated = w.transactions.filter((t: any) => t.id !== txnId);
+              await supabase.from('wallets').update({ transactions: updated }).eq('id', w.id);
+            }
+          }
+        }
       } catch (err) {
         console.warn('[TransactionService] Error deleting from Supabase:', err);
       }

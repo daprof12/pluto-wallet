@@ -565,10 +565,15 @@ export const feeService = {
     // Sync to Supabase users table (user_restriction metadata)
     try {
       if (isSupabaseConfigured()) {
+        const { data: curUser } = await supabase.from('users').select('user_restriction').eq('id', override.userId).maybeSingle();
+        const mergedRestriction = {
+          ...(curUser?.user_restriction || {}),
+          fee_override: override
+        };
         await supabase
           .from('users')
           .update({
-            user_restriction: { fee_override: override },
+            user_restriction: mergedRestriction,
             updated_at: new Date().toISOString()
           })
           .eq('id', override.userId);

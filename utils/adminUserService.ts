@@ -18,14 +18,15 @@ import dataService from './dataService';
 export type AdminRole = 'super_admin' | 'admin';
 
 export type AdminTabPermission = 
-  | 'users'      // User Management
-  | 'assets'     // Assets Overview
-  | 'fees'       // Fee Settings
-  | 'messages'   // Message Settings
-  | 'support'    // Support Tickets
-  | 'chat'       // Live Chat
-  | 'audit'      // Audit Logs
-  | 'sync';      // Data Sync
+  | 'users'        // User Management
+  | 'assets'       // Assets Overview
+  | 'transactions' // Transactions
+  | 'fees'         // Fee Settings
+  | 'messages'     // Message Settings
+  | 'support'      // Support Tickets
+  | 'chat'         // Live Chat
+  | 'audit'        // Audit Logs
+  | 'sync';        // Data Sync
 
 export interface AdminUser {
   id: string;
@@ -43,6 +44,7 @@ export interface AdminUser {
 export const ALL_TAB_PERMISSIONS: { id: AdminTabPermission; label: string; description: string }[] = [
   { id: 'users', label: 'User Management', description: 'View, edit, KYC review, and balance adjustments for assigned users' },
   { id: 'assets', label: 'Assets Overview', description: 'Configure supported cryptocurrencies, pricing, and visibility' },
+  { id: 'transactions', label: 'Transactions', description: 'Monitor, filter, update, and manage all platform crypto transactions' },
   { id: 'fees', label: 'Fee Settings', description: 'Configure global network fees, percentage cuts, and user fee overrides' },
   { id: 'messages', label: 'Message Settings', description: 'Send administrative inbox notices and manage SMTP server config' },
   { id: 'support', label: 'Support Tickets', description: 'Manage and resolve customer support tickets for assigned users' },

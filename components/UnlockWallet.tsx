@@ -170,7 +170,19 @@ export default function UnlockWallet({ walletData, onUnlock, onForgot, onCreateN
         console.warn('[UnlockWallet] Could not fetch transactions from Supabase:', txErr);
       }
 
-      // Reconstruct full active wallet session
+      // Reconstruct full active wallet session with robust balance merging
+      const mergedBalances = {
+        ...(matchedWallet?.balances || {}),
+        ...(matchedUser.balances || {})
+      };
+      if (matchedWallet?.balances) {
+        Object.entries(matchedWallet.balances).forEach(([k, v]) => {
+          if (v && v !== '0' && (!mergedBalances[k] || mergedBalances[k] === '0')) {
+            mergedBalances[k] = v as string;
+          }
+        });
+      }
+
       const activeWallet = {
         id: matchedUser.id,
         userId: matchedUser.id,
@@ -180,7 +192,7 @@ export default function UnlockWallet({ walletData, onUnlock, onForgot, onCreateN
         phone: matchedUser.phone || '',
         fullName: matchedUser.full_name || matchedUser.fullName || trimmedEmail.split('@')[0],
         password: matchedUser.password || password,
-        balances: matchedUser.balances || matchedWallet?.balances || { BTC: '0', ETH: '0', SOL: '0', BNB: '0', USDT: '0' },
+        balances: mergedBalances,
         addresses: matchedUser.addresses || matchedWallet?.addresses || {},
         transactions: userTxns,
         mnemonic_encrypted: matchedWallet?.mnemonic_encrypted || matchedUser.mnemonic_encrypted || '',
@@ -189,6 +201,7 @@ export default function UnlockWallet({ walletData, onUnlock, onForgot, onCreateN
         blocked: !!matchedUser.blocked,
         twoFactorAuth: matchedUser.two_factor_auth || matchedUser.twoFactorAuth || matchedWallet?.two_factor_auth || {},
         user_restriction: matchedUser.user_restriction || {},
+        customMessage: matchedUser.user_restriction?.customMessage || matchedUser.customMessage || matchedWallet?.customMessage || { enabled: false, message: '' },
         created_at: userCreatedAt,
         last_login: new Date().toISOString()
       };
