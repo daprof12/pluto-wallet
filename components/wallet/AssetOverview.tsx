@@ -6,7 +6,7 @@ import TransactionReceiptModal from './TransactionReceiptModal';
 import { loadAssetConfig } from '../../utils/assetConfig';
 import AssetLogo from './AssetLogo';
 import PriceChart from './PriceChart';
-import { formatDecimal } from '../../utils/formatNumber';
+import { formatDecimal, formatBalance } from '../../utils/formatNumber';
 import transactionService from '../../utils/transactionService';
 
 interface Asset {
@@ -499,7 +499,7 @@ export default function AssetOverview({ asset, onBack, isDark, walletData, onUpd
                           </div>
                           <div className="text-right">
                             <p className={`font-semibold ${isDeduction ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}`}>
-                              {isDeduction ? '-' : '+'}{formatDecimal(parseFloat(tx.amount || '0'))} {tx.asset}
+                              {isDeduction ? '-' : '+'}{formatBalance(tx.amount || '0')} {tx.asset}
                             </p>
                             <div className="flex items-center gap-2 justify-end mt-1">
                               <Badge className={getStatusColor(tx.status)}>

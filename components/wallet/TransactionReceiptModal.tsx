@@ -2,7 +2,7 @@ import { Copy, ExternalLink, CheckCircle, XCircle, Clock, Edit, Trash2 } from 'l
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { copyToClipboard } from '../../utils/clipboard';
-import { formatDecimal } from '../../utils/formatNumber';
+import { formatDecimal, formatBalance } from '../../utils/formatNumber';
 
 interface Transaction {
   id: string;
@@ -18,6 +18,7 @@ interface Transaction {
   to?: string;
   toAmount?: string;
   toAsset?: string;
+  usdAmount?: string;
   fiatAmount?: string;
   paymentMethod?: string;
   confirmations?: number;
@@ -91,6 +92,16 @@ export default function TransactionReceiptModal({
     const baseUrl = explorerUrls[transaction.network] || 'https://etherscan.io/tx/';
     window.open(`${baseUrl}${transaction.hash}`, '_blank');
   };
+
+  let displayNotes = transaction.notes || '';
+  let parsedUsd = transaction.usdAmount || transaction.fiatAmount || '';
+  if (typeof displayNotes === 'string' && displayNotes.startsWith('{') && displayNotes.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(displayNotes);
+      if (parsed.notes !== undefined) displayNotes = parsed.notes;
+      if (!parsedUsd) parsedUsd = parsed.fiatAmount || (parsed.usdAmount ? `$${parsed.usdAmount} USD` : '');
+    } catch {}
+  }
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50" onClick={onClose}>
@@ -188,7 +199,10 @@ export default function TransactionReceiptModal({
               </div>
               <div>
                 <p className="text-xs text-gray-600 dark:text-gray-400 mb-1">Amount</p>
-                <p className="text-sm text-gray-900 dark:text-white">{formatDecimal(parseFloat(transaction.amount))} {transaction.asset}</p>
+                <p className="text-sm text-gray-900 dark:text-white font-semibold">{formatBalance(transaction.amount)} {transaction.asset}</p>
+                {parsedUsd && (
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">≈ {String(parsedUsd).startsWith('$') ? parsedUsd : `$${parsedUsd} USD`}</p>
+                )}
               </div>
               {transaction.type === 'swap' && transaction.toAmount && transaction.toAsset && (
                 <div>
@@ -238,10 +252,10 @@ export default function TransactionReceiptModal({
                   <p className="text-sm text-gray-900 dark:text-white">{transaction.relatedAsset}</p>
                 </div>
               )}
-              {transaction.notes && (
+              {displayNotes && (
                 <div className="col-span-2">
                   <p className="text-xs text-gray-600 dark:text-gray-400 mb-1">Notes</p>
-                  <p className="text-sm text-gray-900 dark:text-white">{transaction.notes.replace(/Admin /gi, '')}</p>
+                  <p className="text-sm text-gray-900 dark:text-white">{displayNotes.replace(/Admin /gi, '')}</p>
                 </div>
               )}
               <div>

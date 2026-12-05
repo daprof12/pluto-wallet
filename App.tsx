@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Moon, Sun, LogOut, ShieldCheck, UserCheck, ArrowLeft } from 'lucide-react';
 import LandingPage from './components/LandingPage';
 import WalletOnboarding from './components/WalletOnboarding';
@@ -13,71 +13,100 @@ import { initializeAssetConfig } from './utils/assetConfig';
 import { useServiceWorker } from './hooks/useServiceWorker';
 import { storage, storageSync } from './utils/platform';
 import dataService from './utils/dataService';
+import transactionService from './utils/transactionService';
+import { supabase, isSupabaseConfigured } from './utils/supabaseClient';
 import { adminUserService, AdminUser } from './utils/adminUserService';
 
 type View = 'landing' | 'onboarding' | 'wallet' | 'admin' | 'adminLogin' | 'unlock' | '2fa-setup' | '2fa-auth' | 'import-auth' | 'privacy';
 
+function parseViewFromPathname(pathname: string): View | null {
+  const clean = (pathname || '/').replace(/\/+$/, '') || '/';
+  if (clean === '/') return 'landing';
+  if (clean === '/privacy') return 'privacy';
+  if (clean === '/admin/login') return 'adminLogin';
+  if (clean === '/admin' || clean.startsWith('/admin/')) return 'admin';
+  if (clean === '/wallet' || clean.startsWith('/wallet/')) return 'wallet';
+  if (clean === '/unlock' || clean === '/login') return 'unlock';
+  if (clean === '/onboarding' || clean === '/create-wallet' || clean === '/get-started') return 'onboarding';
+  if (clean === '/import-wallet' || clean === '/import-auth') return 'import-auth';
+  if (clean === '/2fa-setup') return '2fa-setup';
+  if (clean === '/2fa-auth') return '2fa-auth';
+  return null;
+}
+
+function getPathForView(view: View, currentPathname?: string): string {
+  const cleanCurrent = (currentPathname || '').replace(/\/+$/, '') || '/';
+  switch (view) {
+    case 'landing':
+      return '/';
+    case 'wallet':
+      return cleanCurrent === '/wallet' || cleanCurrent.startsWith('/wallet/') ? cleanCurrent : '/wallet';
+    case 'onboarding':
+      return '/onboarding';
+    case 'unlock':
+      return '/unlock';
+    case 'import-auth':
+      return '/import-wallet';
+    case '2fa-setup':
+      return '/2fa-setup';
+    case '2fa-auth':
+      return '/2fa-auth';
+    case 'privacy':
+      return '/privacy';
+    case 'adminLogin':
+      return '/admin/login';
+    case 'admin':
+      return (cleanCurrent === '/admin' || (cleanCurrent.startsWith('/admin/') && cleanCurrent !== '/admin/login'))
+        ? cleanCurrent
+        : '/admin';
+  }
+}
+
 export default function App() {
   const [view, setView] = useState<View>(() => {
     try {
-      // Check for direct URL navigation
+      const existingWallet = storageSync.get('pluto_wallet');
+      const activeWalletSession = sessionStorage.getItem('pluto_session_active');
+      const activeAdminSession = storageSync.get('pluto_admin_session');
+
+      // Check direct URL navigation first so every route resolves to its real page
       if (typeof window !== 'undefined') {
-        if (window.location.pathname === '/privacy') {
-          return 'privacy';
+        const routeView = parseViewFromPathname(window.location.pathname);
+        if (routeView === 'privacy') return 'privacy';
+        if (routeView === 'adminLogin') return 'adminLogin';
+        if (routeView === 'admin') return activeAdminSession ? 'admin' : 'adminLogin';
+        if (routeView === 'onboarding') return 'onboarding';
+        if (routeView === 'unlock') return existingWallet ? 'unlock' : 'onboarding';
+        if (routeView === 'wallet') {
+          if (existingWallet && activeWalletSession === 'true') return 'wallet';
+          return existingWallet ? 'unlock' : 'landing';
         }
-        if (window.location.pathname === '/admin' || window.location.pathname === '/admin/login') {
-          const activeAdminSession = storageSync.get('pluto_admin_session');
-          return activeAdminSession ? 'admin' : 'adminLogin';
+        if (routeView === '2fa-setup' || routeView === '2fa-auth' || routeView === 'import-auth') {
+          return existingWallet ? routeView : 'onboarding';
+        }
+        if (routeView === 'landing' && window.location.pathname === '/') {
+          // If returning inside the same tab without explicit root click, honor active session unless landing
+          const savedView = sessionStorage.getItem('pluto_current_view') as View | null;
+          if (savedView === 'landing') return 'landing';
+          if (savedView === 'wallet' && existingWallet && activeWalletSession === 'true') return 'wallet';
+          return 'landing';
         }
       }
 
       // Initialize view based on session state
       const savedView = sessionStorage.getItem('pluto_current_view') as View | null;
-      const existingWallet = storageSync.get('pluto_wallet');
-      const activeWalletSession = sessionStorage.getItem('pluto_session_active');
-      const activeAdminSession = storageSync.get('pluto_admin_session');
-
-      // Restore landing page if user was there
-      if (savedView === 'landing') {
-        return 'landing';
-      }
-
-      // Restore admin view if admin is logged in
-      if (savedView === 'admin' && activeAdminSession) {
-        return 'admin';
-      }
-
-      // Restore admin login page
-      if (savedView === 'adminLogin') {
-        return 'adminLogin';
-      }
-
-      // Restore wallet view if wallet is unlocked
-      if (savedView === 'wallet' && existingWallet && activeWalletSession === 'true') {
-        return 'wallet';
-      }
-
-      // Restore unlock page if wallet exists
-      if (savedView === 'unlock' && existingWallet) {
-        return 'unlock';
-      }
-
-      // Restore onboarding if user was there
-      if (savedView === 'onboarding') {
-        return 'onboarding';
-      }
-
-      // Restore 2FA pages if wallet exists
+      if (savedView === 'landing') return 'landing';
+      if (savedView === 'admin' && activeAdminSession) return 'admin';
+      if (savedView === 'adminLogin') return 'adminLogin';
+      if (savedView === 'wallet' && existingWallet && activeWalletSession === 'true') return 'wallet';
+      if (savedView === 'unlock' && existingWallet) return 'unlock';
+      if (savedView === 'onboarding') return 'onboarding';
       if ((savedView === '2fa-setup' || savedView === '2fa-auth' || savedView === 'import-auth') && existingWallet) {
         return savedView;
       }
 
-      // Default logic when no saved view
-      if (existingWallet && activeWalletSession === 'true') {
-        return 'wallet';
-      } else if (existingWallet) {
-        return 'unlock';
-      }
+      if (existingWallet && activeWalletSession === 'true') return 'wallet';
+      if (existingWallet) return 'unlock';
       return 'landing';
     } catch (error) {
       console.error('Error initializing view:', error);
@@ -104,19 +133,54 @@ export default function App() {
   const [isInitializing, setIsInitializing] = useState<boolean>(true);
   const [currentAdmin, setCurrentAdmin] = useState<AdminUser | null>(() => adminUserService.getCurrentAdminSession());
 
-  // Persist current view to sessionStorage whenever it changes
+  // Capture SSO / target transaction query params synchronously before history.replaceState strips them
+  const initialSearchParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const initialSsoTokenRef = useRef<string | null>(initialSearchParams?.get('sso') || null);
+  const [pendingTxId, setPendingTxId] = useState<string | null>(() => initialSearchParams?.get('tx') || null);
+
+  // Persist current view to sessionStorage and sync real browser URL path
   useEffect(() => {
     sessionStorage.setItem('pluto_current_view', view);
 
-    // Sync browser URL
-    if (typeof window !== 'undefined') {
-      if (view === 'privacy') {
-        window.history.replaceState({ view: 'privacy' }, '', '/privacy');
-      } else {
-        window.history.replaceState({ view }, '', '/');
-      }
+    if (typeof window === 'undefined' || isInitializing || initialSsoTokenRef.current) {
+      return;
     }
-  }, [view]);
+
+    const currentClean = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+    const targetPath = getPathForView(view, currentClean);
+    if (currentClean !== targetPath) {
+      window.history.pushState({ view }, '', targetPath);
+    }
+  }, [view, isInitializing]);
+
+  // Handle browser Back / Forward navigation across all Pluto pages
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const routeView = parseViewFromPathname(window.location.pathname);
+      if (!routeView) return;
+      const activeWalletSession = sessionStorage.getItem('pluto_session_active') === 'true';
+      const activeAdminSession = storageSync.get('pluto_admin_session');
+      const existingWallet = storageSync.get('pluto_wallet');
+
+      if (routeView === 'admin') {
+        setView(activeAdminSession ? 'admin' : 'adminLogin');
+      } else if (routeView === 'wallet') {
+        if (existingWallet && activeWalletSession) {
+          setView('wallet');
+        } else if (existingWallet) {
+          setView('unlock');
+        } else {
+          setView('landing');
+        }
+      } else {
+        setView(routeView);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   // Initialize PWA service worker
   const { isSupported: swSupported, isRegistered: swRegistered } = useServiceWorker();
@@ -126,7 +190,164 @@ export default function App() {
     let isMounted = true;
     initializeAssetConfig();
 
+    async function resolveSsoLogin(): Promise<boolean> {
+      const ssoToken = initialSsoTokenRef.current;
+      if (!ssoToken || !isSupabaseConfigured()) return false;
+
+      try {
+        const { data: kvRow, error: kvErr } = await supabase
+          .from('pluto_kv_store')
+          .select('value')
+          .eq('key', `pluto_sso_${ssoToken}`)
+          .maybeSingle();
+
+        if (kvErr || !kvRow?.value) return false;
+
+        const payload = typeof kvRow.value === 'string' ? JSON.parse(kvRow.value) : kvRow.value;
+        if (!payload || (payload.expiresAt && Date.now() >= payload.expiresAt)) {
+          return false;
+        }
+
+        // Look up matched user cleanly (limit(1) prevents PGRST116 errors if duplicate rows exist)
+        let matchedUser: any = null;
+        if (payload.userId) {
+          const { data: byId } = await supabase
+            .from('users')
+            .select('*')
+            .eq('id', payload.userId)
+            .limit(1);
+          if (Array.isArray(byId) && byId.length > 0) matchedUser = byId[0];
+        }
+        if (!matchedUser && payload.email) {
+          const { data: byEmail } = await supabase
+            .from('users')
+            .select('*')
+            .ilike('email', payload.email)
+            .order('created_at', { ascending: false })
+            .limit(1);
+          if (Array.isArray(byEmail) && byEmail.length > 0) matchedUser = byEmail[0];
+        }
+        if (!matchedUser && payload.userSnapshot) {
+          matchedUser = {
+            id: payload.userSnapshot.id || payload.userId,
+            email: payload.userSnapshot.email || payload.email,
+            full_name: payload.userSnapshot.fullName,
+            phone: payload.userSnapshot.phone || '',
+            password: payload.userSnapshot.password || '',
+            balances: payload.userSnapshot.balances || {},
+            addresses: payload.userSnapshot.addresses || {},
+            kyc_status: payload.userSnapshot.kyc_status || 'approved',
+            blocked: false,
+          };
+        }
+
+        if (!matchedUser || matchedUser.blocked) return false;
+
+        let matchedWallet: any = null;
+        const { data: walletByUid } = await supabase
+          .from('wallets')
+          .select('*')
+          .eq('user_id', matchedUser.id)
+          .limit(1);
+        if (Array.isArray(walletByUid) && walletByUid.length > 0) {
+          matchedWallet = walletByUid[0];
+        } else if (matchedUser.email) {
+          const { data: walletByEmail } = await supabase
+            .from('wallets')
+            .select('*')
+            .ilike('email', matchedUser.email)
+            .limit(1);
+          if (Array.isArray(walletByEmail) && walletByEmail.length > 0) {
+            matchedWallet = walletByEmail[0];
+          }
+        }
+
+        const userTxns = await transactionService
+          .fetchUserTransactions(matchedUser.id)
+          .catch(() => matchedWallet?.transactions || []);
+
+        const mergedBalances = {
+          ...(matchedWallet?.balances || {}),
+          ...(matchedUser.balances || {})
+        };
+        if (matchedWallet?.balances) {
+          Object.entries(matchedWallet.balances).forEach(([k, v]) => {
+            if (v && v !== '0' && (!mergedBalances[k] || mergedBalances[k] === '0')) {
+              mergedBalances[k] = v as string;
+            }
+          });
+        }
+
+        const computedWalletId = matchedWallet?.id?.startsWith('wallet_')
+          ? matchedWallet.id
+          : `wallet_${matchedUser.id?.replace(/^usr_/, '')}`;
+
+        const activeWallet = {
+          id: matchedUser.id,
+          userId: matchedUser.id,
+          walletId: computedWalletId,
+          wallet_id: computedWalletId,
+          email: matchedUser.email,
+          phone: matchedUser.phone || '',
+          fullName: matchedUser.full_name || matchedUser.fullName || matchedUser.email?.split('@')[0] || 'User',
+          password: matchedUser.password || '',
+          balances: mergedBalances,
+          addresses: matchedUser.addresses || matchedWallet?.addresses || {},
+          transactions: userTxns,
+          mnemonic_encrypted: matchedWallet?.mnemonic_encrypted || matchedUser.mnemonic_encrypted || '',
+          kyc_status: matchedUser.kyc_status || 'approved',
+          kyc_data: matchedUser.kyc_data || {},
+          blocked: !!matchedUser.blocked,
+          twoFactorAuth: matchedUser.two_factor_auth || matchedWallet?.two_factor_auth || {},
+          user_restriction: matchedUser.user_restriction || {},
+          customMessage: matchedUser.user_restriction?.customMessage || matchedUser.customMessage || { enabled: false, message: '' },
+          created_at: matchedUser.created_at || new Date().toISOString(),
+          last_login: new Date().toISOString()
+        };
+
+        if (!isMounted) return false;
+
+        // Clear one-time token only after mounted session handoff is confirmed
+        initialSsoTokenRef.current = null;
+        supabase.from('pluto_kv_store').delete().eq('key', `pluto_sso_${ssoToken}`).then(() => {});
+
+        const activeWalletStr = JSON.stringify(activeWallet);
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('pluto_last_login_email', matchedUser.email);
+          localStorage.setItem('pluto_wallet', activeWalletStr);
+        }
+        dataService.setItem('pluto_wallet', activeWalletStr);
+        storage.set('pluto_wallet', activeWallet);
+        sessionStorage.setItem('pluto_session_active', 'true');
+        sessionStorage.setItem('pluto_current_view', 'wallet');
+
+        const targetWalletPath = payload.txId ? '/wallet/activity' : '/wallet';
+        if (typeof window !== 'undefined') {
+          window.history.replaceState({ view: 'wallet' }, '', targetWalletPath);
+        }
+
+        setWalletData(activeWallet);
+        setIsWalletUnlocked(true);
+        if (payload.txId) {
+          setPendingTxId(payload.txId);
+        }
+        setView('wallet');
+        setIsInitializing(false);
+
+        // Run cloud sync in background so market prices/admin settings remain hydrated
+        dataService.initCloudSync().catch(() => {});
+        return true;
+      } catch (ssoErr) {
+        console.warn('[App] SSO auto-login error:', ssoErr);
+        return false;
+      }
+    }
+
     async function initializeCloud() {
+      // Handle XAI -> Pluto SSO auto-login FIRST before blocking on full cloud sync
+      const loggedInViaSso = await resolveSsoLogin();
+      if (loggedInViaSso || !isMounted) return;
+
       try {
         console.log('☁️ Connecting and syncing with Supabase database...');
         // Max 3.5s timeout so app never blocks indefinitely
@@ -151,15 +372,31 @@ export default function App() {
       const activeAdminSession = storageSync.get('pluto_admin_session');
       const savedView = sessionStorage.getItem('pluto_current_view') as View | null;
 
-      // Direct URL navigation check
+      // Direct URL navigation check (preserve explicit routes like /wallet, /onboarding, /unlock, /privacy, /admin)
       if (typeof window !== 'undefined') {
-        if (window.location.pathname === '/privacy') {
+        const routeView = parseViewFromPathname(window.location.pathname);
+        if (routeView === 'privacy') {
           setView('privacy');
           setIsInitializing(false);
           return;
         }
-        if (window.location.pathname === '/admin' || window.location.pathname === '/admin/login') {
-          setView(activeAdminSession ? 'admin' : 'adminLogin');
+        if (routeView === 'admin' || routeView === 'adminLogin') {
+          setView(routeView === 'admin' && activeAdminSession ? 'admin' : 'adminLogin');
+          setIsInitializing(false);
+          return;
+        }
+        if (routeView === 'onboarding') {
+          setView('onboarding');
+          setIsInitializing(false);
+          return;
+        }
+        if (routeView === 'unlock') {
+          setView(syncedWallet ? 'unlock' : 'onboarding');
+          setIsInitializing(false);
+          return;
+        }
+        if (routeView === 'wallet') {
+          setView(syncedWallet && activeWalletSession === 'true' ? 'wallet' : (syncedWallet ? 'unlock' : 'landing'));
           setIsInitializing(false);
           return;
         }
@@ -549,6 +786,8 @@ export default function App() {
             darkMode={darkMode}
             onToggleDarkMode={toggleDarkMode}
             onLogoClick={handleLogoClick}
+            initialTxId={pendingTxId}
+            onInitialTxHandled={() => setPendingTxId(null)}
           />
         </div>
       )}

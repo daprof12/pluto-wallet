@@ -49,18 +49,97 @@ interface WalletDashboardProps {
   darkMode?: boolean;
   onToggleDarkMode?: () => void;
   onLogoClick?: () => void; // New prop for logo click
+  initialTxId?: string | null;
+  onInitialTxHandled?: () => void;
 }
 
-export default function WalletDashboard({ walletData, onLock, onUpdateWallet, onAssetOverviewChange, darkMode, onToggleDarkMode, onLogoClick }: WalletDashboardProps) {
+type WalletSubPage = 'home' | 'swap' | 'support' | 'receive' | 'buy' | 'settings' | 'send';
+
+function parseWalletSubRoute(pathname: string): {
+  page: WalletSubPage;
+  homeTab: 'assets' | 'activity';
+  assetSymbol: string | null;
+} {
+  const clean = (pathname || '/wallet').replace(/\/+$/, '') || '/wallet';
+  if (!clean.startsWith('/wallet')) {
+    return { page: 'home', homeTab: 'assets', assetSymbol: null };
+  }
+  const rest = clean.slice('/wallet'.length);
+  if (!rest || rest === '/') {
+    return { page: 'home', homeTab: 'assets', assetSymbol: null };
+  }
+  const parts = rest.split('/').filter(Boolean);
+  const seg = parts[0]?.toLowerCase();
+  const sym = parts[1] ? decodeURIComponent(parts[1]).toUpperCase() : null;
+
+  if (seg === 'activity') return { page: 'home', homeTab: 'activity', assetSymbol: null };
+  if (seg === 'send' || seg === 'receive' || seg === 'swap' || seg === 'buy') {
+    return { page: seg as WalletSubPage, homeTab: 'assets', assetSymbol: sym };
+  }
+  if (seg === 'support' || seg === 'settings') {
+    return { page: seg as WalletSubPage, homeTab: 'assets', assetSymbol: null };
+  }
+  if (seg === 'asset' && sym) {
+    return { page: 'home', homeTab: 'assets', assetSymbol: sym };
+  }
+  return { page: 'home', homeTab: 'assets', assetSymbol: null };
+}
+
+function getWalletPath(params: {
+  page: WalletSubPage;
+  homeTab: 'assets' | 'activity';
+  showAssetOverview: boolean;
+  selectedAsset: any;
+}): string {
+  const sym = typeof params.selectedAsset === 'string' ? params.selectedAsset : params.selectedAsset?.symbol;
+  if (params.showAssetOverview && sym) {
+    return `/wallet/asset/${encodeURIComponent(sym)}`;
+  }
+  if (params.page === 'home') {
+    return params.homeTab === 'activity' ? '/wallet/activity' : '/wallet';
+  }
+  if (sym && (params.page === 'send' || params.page === 'receive' || params.page === 'swap' || params.page === 'buy')) {
+    return `/wallet/${params.page}/${encodeURIComponent(sym)}`;
+  }
+  return `/wallet/${params.page}`;
+}
+
+export default function WalletDashboard({ walletData, onLock, onUpdateWallet, onAssetOverviewChange, darkMode, onToggleDarkMode, onLogoClick, initialTxId, onInitialTxHandled }: WalletDashboardProps) {
+  const initialRoute = typeof window !== 'undefined'
+    ? parseWalletSubRoute(window.location.pathname)
+    : { page: 'home' as WalletSubPage, homeTab: 'assets' as const, assetSymbol: null };
+  const isInitialAssetDeepLink =
+    typeof window !== 'undefined' &&
+    window.location.pathname.replace(/\/+$/, '').startsWith('/wallet/asset/') &&
+    Boolean(initialRoute.assetSymbol);
+
+  const [assets, setAssets] = useState<AssetConfig[]>(loadAssetConfig());
   const [showNotifications, setShowNotifications] = useState(false);
   const [showQRScanner, setShowQRScanner] = useState(false);
-  const [selectedAsset, setSelectedAsset] = useState<any>(null);
+  const [selectedAsset, setSelectedAsset] = useState<any>(() => {
+    if (isInitialAssetDeepLink && initialRoute.assetSymbol) {
+      const cfg = assets.find(a => a.symbol.toUpperCase() === initialRoute.assetSymbol);
+      const bal = parseFloat(walletData?.balances?.[cfg?.symbol || initialRoute.assetSymbol] || '0');
+      return {
+        symbol: cfg?.symbol || initialRoute.assetSymbol,
+        name: cfg?.name || initialRoute.assetSymbol,
+        balance: formatBalance(bal),
+        price: 0,
+        value: '$0.00',
+        change: '0.0%',
+        icon: cfg?.color || 'bg-purple-600',
+        network: cfg?.network || cfg?.name || initialRoute.assetSymbol,
+      };
+    }
+    return initialRoute.page !== 'home' ? initialRoute.assetSymbol : null;
+  });
   const [activeTab, setActiveTab] = useState('home');
+  const [homeTab, setHomeTab] = useState<'assets' | 'activity'>(initialRoute.homeTab);
   const [showTransactionReceipt, setShowTransactionReceipt] = useState(false);
   const [selectedTransaction, setSelectedTransaction] = useState<any>(null);
   const [showBalance, setShowBalance] = useState(true);
-  const [showAssetOverview, setShowAssetOverview] = useState(false);
-  const [currentPage, setCurrentPage] = useState<'home' | 'swap' | 'support' | 'receive' | 'buy' | 'settings' | 'send'>('home');
+  const [showAssetOverview, setShowAssetOverview] = useState(isInitialAssetDeepLink);
+  const [currentPage, setCurrentPage] = useState<WalletSubPage>(initialRoute.page);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [gasFeeDepositInfo, setGasFeeDepositInfo] = useState<{asset: string; amount: string} | null>(null);
 
@@ -132,7 +211,7 @@ export default function WalletDashboard({ walletData, onLock, onUpdateWallet, on
     return () => window.removeEventListener('notificationsUpdated', handleNotificationUpdate);
   }, [walletData.id]);
 
-  const [assets, setAssets] = useState<AssetConfig[]>(loadAssetConfig());
+  // Asset config loaded at top of component for deep-link route hydration
   
   // Listen for asset config updates (when admin adds new coins)
   useEffect(() => {
@@ -254,6 +333,80 @@ export default function WalletDashboard({ walletData, onLock, onUpdateWallet, on
   const transactions = [...rawTxList].sort((a: any, b: any) => {
     return new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
   });
+
+  // Auto-open target transaction receipt if redirected via XAI SSO link (?tx=...)
+  useEffect(() => {
+    if (!initialTxId || transactions.length === 0) return;
+    const cleanTarget = initialTxId.replace(/^pluto_tx_/, '');
+    const matched = transactions.find(
+      (tx: any) =>
+        tx.id === initialTxId ||
+        tx.id === `pluto_tx_${cleanTarget}` ||
+        (tx.notes && typeof tx.notes === 'string' && tx.notes.includes(cleanTarget))
+    );
+    if (matched) {
+      setHomeTab('activity');
+      setSelectedTransaction(matched);
+      setShowTransactionReceipt(true);
+      onInitialTxHandled?.();
+    }
+  }, [initialTxId, transactions]);
+
+  // Sync sub-page URL (/wallet, /wallet/activity, /wallet/send, /wallet/asset/:symbol, etc.)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.location.search.includes('sso=')) return;
+    const targetPath = getWalletPath({ page: currentPage, homeTab, showAssetOverview, selectedAsset });
+    const currentClean = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+    if (currentClean !== targetPath) {
+      window.history.pushState({ walletPath: targetPath }, '', targetPath);
+    }
+  }, [currentPage, homeTab, showAssetOverview, selectedAsset]);
+
+  // Support deep link /wallet/asset/:symbol and Back/Forward browser navigation
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const applySubRoute = () => {
+      const clean = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+      if (!clean.startsWith('/wallet')) return;
+      const parsed = parseWalletSubRoute(clean);
+      setCurrentPage(parsed.page);
+      setHomeTab(parsed.homeTab);
+      if (clean.startsWith('/wallet/asset/') && parsed.assetSymbol) {
+        const assetCfg = assets.find(a => a.symbol.toUpperCase() === parsed.assetSymbol);
+        if (assetCfg) {
+          const bal = parseFloat(walletData?.balances?.[assetCfg.symbol] || '0');
+          const price = prices[assetCfg.symbol as keyof typeof prices] || (assetCfg.symbol.includes('USDT') || assetCfg.symbol.includes('USDC') ? 1 : 0);
+          setSelectedAsset({
+            symbol: assetCfg.symbol,
+            name: assetCfg.name,
+            balance: formatBalance(bal),
+            price,
+            value: `$${(bal * price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+            change: formatPercentage(priceChanges[assetCfg.symbol as keyof typeof priceChanges] || 0),
+            icon: assetCfg.color,
+            network: assetCfg.network || assetCfg.name,
+          });
+          setShowAssetOverview(true);
+          onAssetOverviewChange?.(true);
+        }
+      } else {
+        setShowAssetOverview(false);
+        onAssetOverviewChange?.(false);
+        if (parsed.assetSymbol && parsed.page !== 'home') {
+          setSelectedAsset(parsed.assetSymbol);
+        } else if (parsed.page === 'home') {
+          setSelectedAsset(null);
+        }
+      }
+    };
+
+    if (window.location.pathname.startsWith('/wallet/asset/')) {
+      applySubRoute();
+    }
+    window.addEventListener('popstate', applySubRoute);
+    return () => window.removeEventListener('popstate', applySubRoute);
+  }, [assets.length]);
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -534,7 +687,7 @@ export default function WalletDashboard({ walletData, onLock, onUpdateWallet, on
         </div>
 
         {/* Tabs */}
-        <Tabs defaultValue="assets" className="w-full">
+        <Tabs value={homeTab} onValueChange={(v) => setHomeTab(v as 'assets' | 'activity')} className="w-full">
           <TabsList className="grid w-full grid-cols-2 mb-6">
             <TabsTrigger value="assets">Assets</TabsTrigger>
             <TabsTrigger value="activity">Activity</TabsTrigger>
@@ -754,8 +907,13 @@ export default function WalletDashboard({ walletData, onLock, onUpdateWallet, on
                         </div>
                         <div className="text-right">
                           <p className={`font-semibold ${isDeduction ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                            {isDeduction ? '-' : '+'}{tx.amount} {tx.asset}
+                            {isDeduction ? '-' : '+'}{formatBalance(tx.amount || '0')} {tx.asset}
                           </p>
+                          {(tx.usdAmount || tx.fiatAmount) && (
+                            <p className="text-xs text-gray-500 dark:text-gray-400">
+                              ≈ {String(tx.usdAmount || tx.fiatAmount).startsWith('$') ? (tx.usdAmount || tx.fiatAmount) : `$${tx.usdAmount} USD`}
+                            </p>
+                          )}
                           <div className="flex items-center gap-2 justify-end mt-1">
                             <Badge className={getStatusColor(tx.status)}>
                               <div className="flex items-center gap-1">
